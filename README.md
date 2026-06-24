@@ -1,4 +1,4 @@
-# Cognitia 2
+# Cognitia Production
 
 Cognitia 2 is a local Streamlit app for evidence-based analysis on academic and professional documents, powered by local Ollama models.
 
