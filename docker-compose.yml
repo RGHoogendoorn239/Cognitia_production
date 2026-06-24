@@ -1,0 +1,15 @@
+services:
+  cognitia:
+    build: .
+    container_name: cognitia-app
+    ports:
+      - "8501:8501"
+    environment:
+      OLLAMA_BASE_URL: "http://host.docker.internal:11434"
+      LLM_MODEL: "llama3"
+      EMBEDDING_MODEL: "nomic-embed-text"
+    volumes:
+      - ./Wisdom documents:/app/Wisdom documents
+      - ./Knowledge claims:/app/Knowledge claims
+      - ./.rag_cache:/app/.rag_cache
+    restart: unless-stopped
