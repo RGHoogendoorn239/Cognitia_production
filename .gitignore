@@ -27,3 +27,6 @@ Thumbs.db
 # Local data (large / private / reproducible)
 Wisdom documents/
 Test documents/
+
+# Local input corpus — not tracked
+input_documents/

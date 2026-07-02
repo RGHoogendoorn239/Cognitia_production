@@ -34,13 +34,13 @@ def run_app() -> None:
         """
         <style>
             :root {
-                --bg: #0b0f19;
-                --surface: #121826;
-                --surface-2: #0f1524;
-                --text: #e5e7eb;
-                --muted: #9ca3af;
-                --accent: #3b82f6;
-                --border: #1f2937;
+                --bg: #f6f8fb;
+                --surface: #ffffff;
+                --surface-2: #eef1f6;
+                --text: #1f2933;
+                --muted: #5b6573;
+                --accent: #2563eb;
+                --border: #d7dce4;
             }
             .stApp {
                 background-color: var(--bg);
@@ -60,15 +60,16 @@ def run_app() -> None:
                 align-items: center;
                 gap: 1rem;
                 padding: 0.75rem 1rem;
-                background: linear-gradient(135deg, #0f172a 0%, #111827 100%);
+                background: linear-gradient(135deg, #eef2ff 0%, #f8fafc 100%);
                 border: 1px solid var(--border);
                 border-radius: 14px;
-                box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+                box-shadow: 0 4px 14px rgba(15,23,42,0.08);
             }
             .header-title {
                 font-size: 1.6rem;
                 font-weight: 700;
                 letter-spacing: 0.2px;
+                color: var(--text);
             }
             .header-subtitle {
                 font-size: 0.95rem;
@@ -80,7 +81,7 @@ def run_app() -> None:
                 border: 1px solid var(--border);
                 border-radius: 12px;
                 padding: 1rem 1.25rem;
-                box-shadow: 0 6px 18px rgba(0,0,0,0.25);
+                box-shadow: 0 4px 14px rgba(15,23,42,0.06);
             }
             .stChatMessage {
                 background: var(--surface);

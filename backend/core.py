@@ -80,18 +80,16 @@ _cached_roots = _load_cached_roots()
 if _cached_roots:
     PDF_ROOTS = _cached_roots
 else:
-    # Wisdom documents: support backend-local, project-local, and shared parent folder
+    # Input documents: support backend-local, project-local, and shared parent folder
     _wisdom_dir = _first_existing_dir(
         [
-            os.path.join(BASE_DIR, "Wisdom documents"),
-            os.path.join(PARENT_DIR, "Wisdom documents"),
-            os.path.join(GRANDPARENT_DIR, "Wisdom documents"),
-            os.path.join(PARENT_DIR, "Wisdom documents - backup"),
-            os.path.join(GRANDPARENT_DIR, "Wisdom documents - backup"),
+            os.path.join(BASE_DIR, "input_documents"),
+            os.path.join(PARENT_DIR, "input_documents"),
+            os.path.join(GRANDPARENT_DIR, "input_documents"),
         ]
     )
     if _wisdom_dir is None:
-        _wisdom_dir = os.path.join(BASE_DIR, "Wisdom documents")
+        _wisdom_dir = os.path.join(BASE_DIR, "input_documents")
 
     PDF_ROOTS = [
         _wisdom_dir,

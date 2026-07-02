@@ -1,0 +1,17 @@
+**Claim**: Introducing weekly synchronous check-ins improves coordination in distributed teams.
+**Data**: Teams reported fewer misunderstandings and rework after adopting weekly check-ins.
+**Warrant**: Regular synchronous communication builds shared mental models and mutual accountability.
+**Qualifier**: Valid for distributed teams working on ambiguous, interdependent tasks.
+Level_number: 5
+Level_label: Conjecture (practice-based)
+Certainty level: Medium
+Explicitness: Contextually explicit
+
+**Claim**: Standardising onboarding with an explicit checklist reduces ramp-up time.
+**Data**: New hires reached baseline productivity faster when given a structured checklist.
+**Warrant**: Explicit procedures reduce cognitive load and decision overhead for newcomers.
+**Qualifier**: Applies to knowledge-work roles with repeatable onboarding steps.
+Level_number: 6
+Level_label: Experiential knowledge
+Certainty level: Fair
+Explicitness: Implicit

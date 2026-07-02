@@ -1,0 +1,145 @@
+name: cognitia-stack
+
+services:
+  # Bundled Ollama — OFF by default: the stack points at a HOST-NATIVE Ollama
+  # (GPU/Metal accelerated). To use this containerized one instead:
+  #   set OLLAMA_BASE_URL=http://ollama:11434 in .env, then:
+  #   docker compose --profile bundled-ollama up -d
+  ollama:
+    image: ollama/ollama:latest
+    container_name: cognitia-ollama
+    profiles: ["bundled-ollama"]
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+    volumes:
+      - ollama:/root/.ollama
+      - ./ollama/entrypoint.sh:/entrypoint.sh:ro
+    environment:
+      LLM_MODEL: ${LLM_MODEL:-llama3.1}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
+    healthcheck:
+      # Green only once BOTH required models are present.
+      test: ["CMD-SHELL", "ollama list | grep -q \"${LLM_MODEL:-llama3.1}\" && ollama list | grep -q \"${EMBEDDING_MODEL:-nomic-embed-text}\""]
+      interval: 15s
+      timeout: 10s
+      retries: 60
+      start_period: 600s
+    restart: unless-stopped
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: cognitia-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cognitia}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-openwebui}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cognitia} -d ${POSTGRES_DB:-openwebui}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  knowledge-claims:
+    build: ./knowledge-claims
+    container_name: cognitia-knowledge-claims
+    ports:
+      - "${KC_PORT:-8100}:8100"
+    environment:
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      LLM_MODEL: ${LLM_MODEL:-llama3.1}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
+      KC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-cognitia}:${POSTGRES_PASSWORD}@postgres:5432/cognitia_kc
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8100/health').status==200 else 1)\""]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+    restart: unless-stopped
+
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    container_name: cognitia-open-webui
+    ports:
+      - "${OPEN_WEBUI_PORT:-3000}:8080"
+    environment:
+      # Make compose/.env authoritative: don't let OWUI's DB-persisted config shadow
+      # env changes (e.g. the Ollama URL). Settings are managed here, not in the UI.
+      ENABLE_PERSISTENT_CONFIG: "false"
+      # App data + vectors both in Postgres (pgvector).
+      DATABASE_URL: postgresql://${POSTGRES_USER:-cognitia}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-openwebui}
+      VECTOR_DB: pgvector
+      PGVECTOR_DB_URL: postgresql://${POSTGRES_USER:-cognitia}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-openwebui}
+      # LLM + embeddings via Ollama (host-native by default; override for bundled).
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      RAG_EMBEDDING_ENGINE: ollama
+      RAG_EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
+      RAG_OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      # RAG chunking — matched to the original Cognitia app (1200 chars / 200 overlap, character-based).
+      CHUNK_SIZE: ${CHUNK_SIZE:-1200}
+      CHUNK_OVERLAP: ${CHUNK_OVERLAP:-200}
+      RAG_TEXT_SPLITTER: ${RAG_TEXT_SPLITTER:-character}
+      # Retrieval: surface more chunks, and enforce strict grounding like the original app
+      # (the OWUI default template lets the model fall back to its own knowledge — we don't).
+      RAG_TOP_K: ${RAG_TOP_K:-8}
+      # Hybrid search = BM25 keyword + vector (pgvector native, no reranker download).
+      # Essential for term-specific academic queries (exact matches like "wicked problems").
+      ENABLE_RAG_HYBRID_SEARCH: ${ENABLE_RAG_HYBRID_SEARCH:-true}
+      RAG_TEMPLATE: |
+        Use ONLY the context below to answer the question. Do not use outside or prior knowledge.
+        If the answer is not clearly supported by the context, reply with exactly this sentence and nothing else:
+        I cannot assess this based on the available documents.
+        Add inline [id] citations when a <source> tag includes an id attribute. Do not output XML tags.
+
+        <context>
+        {{CONTEXT}}
+        </context>
+      # Auth: admin-approval. First registrant becomes admin; others land as 'pending'.
+      ENABLE_SIGNUP: "true"
+      DEFAULT_USER_ROLE: pending
+      # Only surface the 3 Cognitia agents — drop the built-in model "arena".
+      ENABLE_EVALUATION_ARENA_MODELS: "false"
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?set WEBUI_SECRET_KEY in .env}
+      WEBUI_NAME: ${WEBUI_NAME:-Cognitia}
+    volumes:
+      - openwebui:/app/backend/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  # One-shot: installs + enables the Mode-3 functions via the Open WebUI API so a
+  # fresh deploy needs no manual paste. Skips gracefully if no admin creds/token.
+  # Requires OWUI_ADMIN_EMAIL + OWUI_ADMIN_PASSWORD in .env to auto-provision.
+  owui-provisioner:
+    build: ./openwebui/provisioner
+    container_name: cognitia-owui-provisioner
+    environment:
+      OWUI_URL: http://open-webui:8080
+      OWUI_TOKEN: ${OWUI_TOKEN:-}
+      ADMIN_NAME: ${OWUI_ADMIN_NAME:-Admin}
+      ADMIN_EMAIL: ${OWUI_ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${OWUI_ADMIN_PASSWORD:-}
+      LLM_MODEL: ${LLM_MODEL:-llama3.1}
+      FUNCTIONS_DIR: /functions
+    volumes:
+      - ./openwebui/functions:/functions:ro
+    depends_on:
+      open-webui:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  ollama:
+  pgdata:
+  openwebui:
