@@ -42,11 +42,17 @@ SPECS = {
 # Types that should be global (apply across all models / all users).
 GLOBAL_TYPES = {"action", "filter"}
 
-# Base LLM / embedding ids (must match the Ollama model ids in Open WebUI).
+# Base LLM / embedding ids (must match the model ids Open WebUI registers).
+def _model_id(mid: str) -> str:
+    # OpenAI-style ids (e.g. "openai/gpt-oss-120b") are used verbatim; bare Ollama
+    # names (e.g. "llama3.1") get the ":latest" tag Open WebUI appends.
+    return mid if (":" in mid or "/" in mid) else f"{mid}:latest"
+
+
 _LLM = os.environ.get("LLM_MODEL", "llama3.1")
-BASE_MODEL = _LLM if ":" in _LLM else f"{_LLM}:latest"
+BASE_MODEL = _model_id(_LLM)
 _EMBED = os.environ.get("EMBEDDING_MODEL", "nomic-embed-text")
-EMBED_MODEL = _EMBED if ":" in _EMBED else f"{_EMBED}:latest"
+EMBED_MODEL = _model_id(_EMBED)
 
 # System prompts lifted verbatim from the original app. Models are NOT bound to any
 # knowledge base — users attach their own documents per chat. function_calling=legacy
@@ -266,6 +272,40 @@ def provision_models(client: httpx.Client, headers: dict) -> None:
     print("[provisioner] models done.")
 
 
+def hide_other_models(client: httpx.Client, headers: dict, keep_ids: set[str]) -> None:
+    """Deactivate every base model the LLM backend exposes that isn't one of our
+    Cognitia agents, so the chat dropdown shows exactly those three.
+
+    The hub (or Ollama) surfaces all its models as selectable chat models; this
+    hides the rest with the same base_model_id=None + is_active=False trick used
+    for the embedding model. Best-effort: never blocks provisioning.
+    """
+    try:
+        r = client.get(f"{OWUI_URL}/api/models", headers=headers)
+        if r.status_code != 200:
+            print(f"[provisioner] hide-others: could not list models ({r.status_code}) — skipping")
+            return
+        payload = r.json()
+        items = payload.get("data", payload) if isinstance(payload, dict) else payload
+    except (httpx.HTTPError, ValueError) as exc:
+        print(f"[provisioner] hide-others: {exc} — skipping")
+        return
+
+    for m in items or []:
+        if not isinstance(m, dict):
+            continue
+        mid = m.get("id")
+        if not mid or mid in keep_ids:
+            continue
+        _upsert_model(
+            client,
+            headers,
+            {"id": mid, "base_model_id": None, "name": m.get("name") or mid, "params": {}, "meta": {}, "is_active": False},
+            f"hide {mid}",
+        )
+    print("[provisioner] extra models hidden.")
+
+
 def main() -> None:
     if not FUNCTIONS_DIR.exists():
         _die(f"FUNCTIONS_DIR {FUNCTIONS_DIR} does not exist.")
@@ -278,6 +318,12 @@ def main() -> None:
         headers = {"Authorization": f"Bearer {token}"}
         provision(client, headers)
         provision_models(client, headers)
+        # Keep only the 3 Cognitia agents in the dropdown; hide every other hub model.
+        hide_other_models(
+            client,
+            headers,
+            keep_ids={BASE_MODEL, "cognitia_document_review", "kc_pipe.knowledge_claims"},
+        )
 
 
 if __name__ == "__main__":
