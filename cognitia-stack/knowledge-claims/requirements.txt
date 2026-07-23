@@ -1,6 +1,8 @@
 # Runtime dependencies for the knowledge-claims FastAPI service.
 fastapi>=0.115,<1.0
 uvicorn[standard]>=0.30
+# OpenAI SDK — talks to the OpenAI-compatible DataLab LLM gateway (LiteLLM).
+openai>=1.40,<2.0
 httpx>=0.27
 pydantic>=2.7
 pydantic-settings>=2.3

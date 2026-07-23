@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 class HealthResponse(BaseModel):
     status: str = "ok"
-    ollama_reachable: bool
+    gateway_reachable: bool
     llm_model: str
     llm_available: bool
     embedding_model: str

@@ -30,3 +30,6 @@ Test documents/
 
 # Local input corpus — not tracked
 input_documents/
+
+# Playwright MCP transient snapshots/logs
+.playwright-mcp/

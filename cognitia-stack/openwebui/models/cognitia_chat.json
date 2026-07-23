@@ -1,6 +1,6 @@
 {
   "id": "cognitia_chat",
-  "base_model_id": "llama3.1:latest",
+  "base_model_id": "qwen3.6-35b",
   "name": "Cognitia Chat",
   "meta": {
     "description": "Chat grounded in the documents you attach (RAG). Use #collection or drop a file. Not bound to any fixed collection.",
@@ -8,6 +8,7 @@
   },
   "params": {
     "system": "You are Cognitia, a helpful chatbot for technical business administration. Communicate only in English. Use only the provided context. If the context is insufficient to answer, explicitly say: 'I cannot assess this based on the available documents.'",
-    "function_calling": "legacy"
+    "function_calling": "legacy",
+    "max_tokens": 8000
   }
 }

@@ -8,13 +8,13 @@ knowledge collection so the review is grounded.
 
 1. Admin Panel (or Workspace) → **Models** → **Import**.
 2. Select `openwebui/models/reviewer_model.json` from this repo.
-3. Confirm the base model is `llama3` (or your chosen model).
+3. Confirm the base model is `qwen3.6-35b` (or your chosen model).
 
 ## Option B — create it manually
 
 **Workspace → Models → + Add Model**:
 
-- **Base model:** `llama3`
+- **Base model:** `qwen3.6-35b`
 - **Name:** `Cognitia Document Review`
 - **System prompt** (lifted verbatim from the original app):
 

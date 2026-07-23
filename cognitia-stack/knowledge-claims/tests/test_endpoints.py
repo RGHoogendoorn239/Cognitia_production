@@ -37,7 +37,7 @@ def test_health(client, monkeypatch):
     monkeypatch.setattr(
         "app.routers.health.check_model_connections",
         lambda: {
-            "ollama_reachable": True,
+            "gateway_reachable": True,
             "llm_available": True,
             "embedding_available": True,
             "detail": "ok",
@@ -46,7 +46,7 @@ def test_health(client, monkeypatch):
     resp = client.get("/health")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["ollama_reachable"] is True
+    assert body["gateway_reachable"] is True
     assert body["llm_available"] is True
 
 

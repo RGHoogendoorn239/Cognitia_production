@@ -1,7 +1,7 @@
 """Test fixtures.
 
 Points the service at an isolated SQLite DB (before importing the app) and
-overrides the LLM dependency with a canned, prompt-aware fake so no Ollama or
+overrides the LLM dependency with a canned, prompt-aware fake so no LLM gateway or
 Postgres is needed.
 """
 

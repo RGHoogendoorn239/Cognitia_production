@@ -42,17 +42,21 @@ SPECS = {
 # Types that should be global (apply across all models / all users).
 GLOBAL_TYPES = {"action", "filter"}
 
+
 # Base LLM / embedding ids (must match the model ids Open WebUI registers).
 def _model_id(mid: str) -> str:
-    # OpenAI-style ids (e.g. "openai/gpt-oss-120b") are used verbatim; bare Ollama
-    # names (e.g. "llama3.1") get the ":latest" tag Open WebUI appends.
-    return mid if (":" in mid or "/" in mid) else f"{mid}:latest"
+    # Models come from the OpenAI-compatible DataLab gateway, so Open WebUI registers
+    # them by their raw id (e.g. "qwen3.6-35b") — used verbatim, no ":latest" tag.
+    return mid
 
 
-_LLM = os.environ.get("LLM_MODEL", "llama3.1")
+_LLM = os.environ.get("LLM_MODEL", "qwen3.6-35b")
 BASE_MODEL = _model_id(_LLM)
-_EMBED = os.environ.get("EMBEDDING_MODEL", "nomic-embed-text")
+_EMBED = os.environ.get("EMBEDDING_MODEL", "qwen3-embed-0.6b")
 EMBED_MODEL = _model_id(_EMBED)
+# qwen3.6-35b is a reasoning model: without a generous completion budget the visible
+# answer can be empty while it "thinks". Applied as each chat preset's max_tokens.
+_MAX_TOKENS = int(os.environ.get("LLM_MAX_TOKENS", "8000"))
 
 # System prompts lifted verbatim from the original app. Models are NOT bound to any
 # knowledge base — users attach their own documents per chat. function_calling=legacy
@@ -204,8 +208,20 @@ def provision(client: httpx.Client, headers: dict) -> None:
 def _upsert_model(client: httpx.Client, headers: dict, body: dict, label: str) -> None:
     existing = client.get(f"{OWUI_URL}/api/v1/models/model", headers=headers, params={"id": body["id"]})
     if existing.status_code == 200 and existing.json():
-        print(f"[provisioner] model {body['id']} exists — leaving as is ({label})")
-        return
+        current = existing.json()
+        # Self-heal base-model drift: if LLM_MODEL changed since the last provision, a
+        # persisted preset (e.g. cognitia_document_review) would still point at the OLD
+        # base model — which no longer exists on the gateway, so the agent breaks.
+        # Recreate it in that case; otherwise leave existing (admin edits) untouched.
+        if current.get("base_model_id") == body.get("base_model_id"):
+            print(f"[provisioner] model {body['id']} exists — leaving as is ({label})")
+            return
+        d = client.post(f"{OWUI_URL}/api/v1/models/model/delete", headers=headers, json={"id": body["id"]})
+        print(
+            f"[provisioner] {body['id']}: base drifted "
+            f"({current.get('base_model_id')} -> {body.get('base_model_id')}); recreating "
+            f"(delete {d.status_code}) ({label})"
+        )
     r = client.post(f"{OWUI_URL}/api/v1/models/create", headers=headers, json=body)
     ok = r.status_code == 200
     print(f"[provisioner] {label}: {body['id']} -> {r.status_code}" + ("" if ok else " " + r.text[:200]))
@@ -221,7 +237,7 @@ def provision_models(client: httpx.Client, headers: dict) -> None:
             "id": BASE_MODEL,
             "base_model_id": None,
             "name": "Cognitia Chat",
-            "params": {"system": _CHAT_SYS, "function_calling": "legacy"},
+            "params": {"system": _CHAT_SYS, "function_calling": "legacy", "max_tokens": _MAX_TOKENS},
             "meta": {"description": _CHAT_DESC, "capabilities": {"citations": True}, "suggestion_prompts": _CHAT_SUG},
             "is_active": True,
         },
@@ -235,7 +251,7 @@ def provision_models(client: httpx.Client, headers: dict) -> None:
             "id": "cognitia_document_review",
             "base_model_id": BASE_MODEL,
             "name": "Cognitia Document Review",
-            "params": {"system": _REVIEW_SYS, "function_calling": "legacy"},
+            "params": {"system": _REVIEW_SYS, "function_calling": "legacy", "max_tokens": _MAX_TOKENS},
             "meta": {
                 "description": _REVIEW_DESC,
                 "capabilities": {"citations": True},
@@ -276,9 +292,9 @@ def hide_other_models(client: httpx.Client, headers: dict, keep_ids: set[str]) -
     """Deactivate every base model the LLM backend exposes that isn't one of our
     Cognitia agents, so the chat dropdown shows exactly those three.
 
-    The hub (or Ollama) surfaces all its models as selectable chat models; this
-    hides the rest with the same base_model_id=None + is_active=False trick used
-    for the embedding model. Best-effort: never blocks provisioning.
+    The gateway surfaces all its models as selectable chat models; this hides the
+    rest with the same base_model_id=None + is_active=False trick used for the
+    embedding model. Best-effort: never blocks provisioning.
     """
     try:
         r = client.get(f"{OWUI_URL}/api/models", headers=headers)
@@ -300,7 +316,14 @@ def hide_other_models(client: httpx.Client, headers: dict, keep_ids: set[str]) -
         _upsert_model(
             client,
             headers,
-            {"id": mid, "base_model_id": None, "name": m.get("name") or mid, "params": {}, "meta": {}, "is_active": False},
+            {
+                "id": mid,
+                "base_model_id": None,
+                "name": m.get("name") or mid,
+                "params": {},
+                "meta": {},
+                "is_active": False,
+            },
             f"hide {mid}",
         )
     print("[provisioner] extra models hidden.")

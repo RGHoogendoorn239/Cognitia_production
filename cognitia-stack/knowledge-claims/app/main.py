@@ -16,7 +16,7 @@ from app.routers import analysis, cimo, concepts, exports, health, runs, semanti
 app = FastAPI(
     title="Cognitia Knowledge-Claims Service",
     version="1.0.0",
-    summary="Aristoteles → Denyer → Toulmin knowledge-claims pipeline over Ollama.",
+    summary="Aristoteles → Denyer → Toulmin knowledge-claims pipeline over the DataLab LLM gateway.",
 )
 
 app.add_middleware(

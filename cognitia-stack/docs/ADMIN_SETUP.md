@@ -11,7 +11,7 @@ ENABLE_SIGNUP=true
 DEFAULT_USER_ROLE=pending
 ```
 
-1. Open <http://localhost:3000> and click **Sign up**.
+1. Open `http://localhost:${OPEN_WEBUI_PORT}` (default `3000`; this deploy uses `3005`) and click **Sign up**.
 2. The **first** account created becomes the **admin** automatically.
 3. Every subsequent sign-up is created with the `pending` role and **cannot use
    the app** until you approve it.
@@ -67,6 +67,6 @@ Each user manages their own documents under **Workspace → Knowledge**:
 - Attach a collection to a model (Workspace → Models → Edit) or reference it in
   chat with `#collection-name`.
 
-Documents are embedded with Ollama (`nomic-embed-text`) and stored as vectors in
-Postgres (pgvector). File blobs live in the `openwebui` volume
-(`/app/backend/data`).
+Documents are embedded via the HR DataLab gateway (`qwen3-embed-0.6b`, 1024-dim)
+and stored as vectors in Postgres (pgvector). File blobs live in the `openwebui`
+volume (`/app/backend/data`).

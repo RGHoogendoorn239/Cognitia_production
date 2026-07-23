@@ -5,7 +5,7 @@ none is tied to a fixed knowledge base; each user attaches their own documents.
 
 | Dropdown model | Original mode | What it is |
 |----------------|---------------|------------|
-| **Cognitia Chat** | Chat (RAG) | A model preset (base `llama3.1`) with the chat prompt. |
+| **Cognitia Chat** | Chat (RAG) | A model preset (base `qwen3.6-35b`) with the chat prompt. |
 | **Cognitia Document Review** | Document review | A model preset with the reviewer prompt. |
 | **Cognitia Knowledge Claims** | Knowledge claims | A Pipe function → the `knowledge-claims` FastAPI service. |
 

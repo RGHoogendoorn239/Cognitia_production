@@ -1,29 +1,9 @@
 name: cognitia-stack
 
 services:
-  # Bundled Ollama — OFF by default: the stack points at a HOST-NATIVE Ollama
-  # (GPU/Metal accelerated). To use this containerized one instead:
-  #   set OLLAMA_BASE_URL=http://ollama:11434 in .env, then:
-  #   docker compose --profile bundled-ollama up -d
-  ollama:
-    image: ollama/ollama:latest
-    container_name: cognitia-ollama
-    profiles: ["bundled-ollama"]
-    entrypoint: ["/bin/sh", "/entrypoint.sh"]
-    volumes:
-      - ollama:/root/.ollama
-      - ./ollama/entrypoint.sh:/entrypoint.sh:ro
-    environment:
-      LLM_MODEL: ${LLM_MODEL:-llama3.1}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
-    healthcheck:
-      # Green only once BOTH required models are present.
-      test: ["CMD-SHELL", "ollama list | grep -q \"${LLM_MODEL:-llama3.1}\" && ollama list | grep -q \"${EMBEDDING_MODEL:-nomic-embed-text}\""]
-      interval: 15s
-      timeout: 10s
-      retries: 60
-      start_period: 600s
-    restart: unless-stopped
+  # LLM + embeddings are served by the HR DataLab shared gateway (OpenAI-compatible
+  # LiteLLM at DATALAB_BASE_URL, reachable over the lab NetBird mesh). There is no
+  # local model container in this stack — see .env for DATALAB_BASE_URL / DATALAB_API_KEY.
 
   postgres:
     image: pgvector/pgvector:pg16
@@ -48,14 +28,20 @@ services:
     ports:
       - "${KC_PORT:-8100}:8100"
     environment:
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      LLM_MODEL: ${LLM_MODEL:-llama3.1}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
+      # LLM via the local LiteLLM proxy (single egress point for the whole stack —
+      # same pooling/retries OWUI gets). The key is the proxy's master key
+      # (= DATALAB_API_KEY). qwen3.6-35b is a reasoning model — LLM_MAX_TOKENS must be
+      # generous (>= 8000) or the visible answer can come back empty while it "thinks".
+      DATALAB_BASE_URL: http://litellm:4000/v1
+      DATALAB_API_KEY: ${DATALAB_API_KEY:?set DATALAB_API_KEY in .env}
+      LLM_MODEL: ${LLM_MODEL:-qwen3.6-35b}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-qwen3-embed-0.6b}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-8000}
       KC_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-cognitia}:${POSTGRES_PASSWORD}@postgres:5432/cognitia_kc
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
+        condition: service_healthy
+      litellm:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8100/health').status==200 else 1)\""]
@@ -65,6 +51,26 @@ services:
       start_period: 40s
     restart: unless-stopped
 
+  # Local LiteLLM proxy in front of the DataLab gateway. Pools/reuses connections,
+  # retries transient failures, and caps concurrency so bulk embedding (RAG indexing)
+  # no longer bursts the shared gateway into refusing connections. Internal only.
+  litellm:
+    image: ghcr.io/berriai/litellm:main-stable
+    container_name: cognitia-litellm
+    command: ["--config", "/app/config.yaml", "--host", "0.0.0.0", "--port", "4000"]
+    environment:
+      DATALAB_BASE_URL: ${DATALAB_BASE_URL:?set DATALAB_BASE_URL in .env}
+      DATALAB_API_KEY: ${DATALAB_API_KEY:?set DATALAB_API_KEY in .env}
+    volumes:
+      - ./litellm/config.yaml:/app/config.yaml:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:4000/health/liveliness').status==200 else 1)\""]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
   open-webui:
     image: ghcr.io/open-webui/open-webui:main
     container_name: cognitia-open-webui
@@ -72,20 +78,38 @@ services:
       - "${OPEN_WEBUI_PORT:-3000}:8080"
     environment:
       # Make compose/.env authoritative: don't let OWUI's DB-persisted config shadow
-      # env changes (e.g. the Ollama URL). Settings are managed here, not in the UI.
+      # env changes (e.g. the gateway URL). Settings are managed here, not in the UI.
       ENABLE_PERSISTENT_CONFIG: "false"
       # App data + vectors both in Postgres (pgvector).
       DATABASE_URL: postgresql://${POSTGRES_USER:-cognitia}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-openwebui}
       VECTOR_DB: pgvector
       PGVECTOR_DB_URL: postgresql://${POSTGRES_USER:-cognitia}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-openwebui}
-      # LLM + embeddings via Ollama (host-native by default; point at a VM/bundled
-      # Ollama by changing OLLAMA_BASE_URL). Not tied to the AI-hub's 5-request cap.
-      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      RAG_EMBEDDING_ENGINE: ollama
-      RAG_EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
-      RAG_OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      # Size the pgvector column to the embedding model's dim (nomic-embed-text = 768).
-      PGVECTOR_INITIALIZE_MAX_VECTOR_LENGTH: ${EMBEDDING_DIM:-768}
+      # --- Chat + RAG both go through the local LiteLLM proxy (NOT direct to the
+      # gateway). The proxy pools connections + retries, so bulk embedding can't
+      # burst the shared gateway into refusing connections. The key is the proxy's
+      # master key (= DATALAB_API_KEY); the proxy forwards upstream with the real key.
+      # qwen3.6-35b is a reasoning model; presets carry max_tokens>=8000.
+      OPENAI_API_BASE_URL: http://litellm:4000/v1
+      OPENAI_API_KEY: ${DATALAB_API_KEY:?set DATALAB_API_KEY in .env}
+      # --- RAG embeddings: via the proxy, OpenAI engine ---
+      RAG_EMBEDDING_ENGINE: openai
+      RAG_EMBEDDING_MODEL: ${EMBEDDING_MODEL:-qwen3-embed-0.6b}
+      RAG_OPENAI_API_BASE_URL: http://litellm:4000/v1
+      RAG_OPENAI_API_KEY: ${DATALAB_API_KEY:?set DATALAB_API_KEY in .env}
+      RAG_EMBEDDING_BATCH_SIZE: ${RAG_EMBEDDING_BATCH_SIZE:-100}
+      # Size the pgvector column to the embedding model's dim (qwen3-embed-0.6b = 1024).
+      # NOTE: OWUI cannot resize an existing vector column — changing this on a stack
+      # that already embedded documents requires dropping document_chunk + re-indexing
+      # (see docs/ARCHITECTURE.md section 7).
+      PGVECTOR_INITIALIZE_MAX_VECTOR_LENGTH: ${EMBEDDING_DIM:-1024}
+      # --- Asymmetric embeddings (OPTIONAL, ~1-5% retrieval gain) ---
+      # Qwen3-Embedding is instruction-aware: documents plain, queries with an
+      # instruction prefix. Left empty = plain (the shipped, guaranteed-working default).
+      # To enable, set RAG_EMBEDDING_QUERY_PREFIX below to a REAL newline value, e.g.:
+      #   RAG_EMBEDDING_QUERY_PREFIX: "Instruct: Given a question, retrieve passages that answer it\nQuery: "
+      # Keep it FIXED once you've indexed.
+      RAG_EMBEDDING_QUERY_PREFIX: ${RAG_EMBEDDING_QUERY_PREFIX:-}
+      RAG_EMBEDDING_CONTENT_PREFIX: ${RAG_EMBEDDING_CONTENT_PREFIX:-}
       # RAG chunking — matched to the original Cognitia app (1200 chars / 200 overlap, character-based).
       CHUNK_SIZE: ${CHUNK_SIZE:-1200}
       CHUNK_OVERLAP: ${CHUNK_OVERLAP:-200}
@@ -117,8 +141,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      litellm:
+        condition: service_healthy
     restart: unless-stopped
 
   # One-shot: installs + enables the Mode-3 functions via the Open WebUI API so a
@@ -133,8 +157,9 @@ services:
       ADMIN_NAME: ${OWUI_ADMIN_NAME:-Admin}
       ADMIN_EMAIL: ${OWUI_ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${OWUI_ADMIN_PASSWORD:-}
-      LLM_MODEL: ${LLM_MODEL:-llama3.1}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
+      LLM_MODEL: ${LLM_MODEL:-qwen3.6-35b}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-qwen3-embed-0.6b}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-8000}
       FUNCTIONS_DIR: /functions
     volumes:
       - ./openwebui/functions:/functions:ro
@@ -144,6 +169,5 @@ services:
     restart: "no"
 
 volumes:
-  ollama:
   pgdata:
   openwebui:

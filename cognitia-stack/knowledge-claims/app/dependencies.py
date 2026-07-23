@@ -1,8 +1,8 @@
 """FastAPI dependency providers.
 
 ``get_call_llm`` and ``get_db`` are declared as dependencies so tests can override
-them (a canned LLM callable and a SQLite session) without touching Ollama or
-Postgres.
+them (a canned LLM callable and a SQLite session) without touching the LLM gateway
+or Postgres.
 """
 
 from __future__ import annotations

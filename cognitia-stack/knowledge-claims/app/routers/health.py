@@ -1,4 +1,4 @@
-"""Health endpoint: Ollama reachability + model availability + openpyxl presence."""
+"""Health endpoint: LLM gateway reachability + model availability + openpyxl presence."""
 
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ router = APIRouter(tags=["health"])
 def health() -> HealthResponse:
     conn = check_model_connections()
     return HealthResponse(
-        status="ok" if conn["ollama_reachable"] else "degraded",
-        ollama_reachable=conn["ollama_reachable"],
+        status="ok" if conn["gateway_reachable"] else "degraded",
+        gateway_reachable=conn["gateway_reachable"],
         llm_model=settings.llm_model,
         llm_available=conn["llm_available"],
         embedding_model=settings.embedding_model,

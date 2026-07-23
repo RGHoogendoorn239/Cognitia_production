@@ -1,0 +1,44 @@
+# LiteLLM proxy — a local egress gateway between Open WebUI and the shared HR
+# DataLab gateway. It exists to make BULK EMBEDDING reliable:
+#   • connection pooling / keep-alive to the upstream (OWUI stops opening a fresh
+#     TCP connection per chunk, which was causing intermittent "Connect call failed"
+#     refusals under bulk-upload load),
+#   • automatic retries on transient upstream failures (num_retries),
+#   • a single, observable choke point for all model traffic.
+# Open WebUI connects to this proxy over the local Docker network (rock-solid);
+# only this proxy talks to the mesh gateway.
+
+model_list:
+  # RAG embeddings (1024-dim). This is the high-volume path during indexing.
+  - model_name: qwen3-embed-0.6b
+    litellm_params:
+      model: openai/qwen3-embed-0.6b
+      api_base: os.environ/DATALAB_BASE_URL
+      api_key: os.environ/DATALAB_API_KEY
+      # Cap concurrent upstream requests for this deployment so a bulk reindex
+      # can't burst the shared gateway into refusing connections.
+      max_parallel_requests: 4
+      rpm: 600
+  # Chat / reasoning model.
+  - model_name: qwen3.6-35b
+    litellm_params:
+      model: openai/qwen3.6-35b
+      api_base: os.environ/DATALAB_BASE_URL
+      api_key: os.environ/DATALAB_API_KEY
+
+litellm_settings:
+  num_retries: 3            # retry transient upstream failures (incl. connect errors)
+  request_timeout: 600      # long generations (reasoning model)
+  drop_params: true         # tolerate params the upstream doesn't accept
+
+router_settings:
+  num_retries: 3
+  timeout: 600
+  # Brief cooldown if a deployment starts failing, then retry.
+  allowed_fails: 10
+  cooldown_time: 5
+
+general_settings:
+  # Internal-only service (no host port). Require the same key OWUI already holds,
+  # so nothing new to manage; the proxy forwards upstream with the configured key.
+  master_key: os.environ/DATALAB_API_KEY
